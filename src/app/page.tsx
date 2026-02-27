@@ -31,7 +31,7 @@ const supabase = createClient(
 // Webhook endpoint for submitting jobs
 // ──────────────────────────────────────────────
 const WEBHOOK_URL =
-  "https://n8n.srv1273005.hstgr.cloud/webhook-test/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
+  "https://n8n.srv1273005.hstgr.cloud/webhook/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
 
 // ──────────────────────────────────────────────
 // Timeout configuration
