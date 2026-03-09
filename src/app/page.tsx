@@ -41,7 +41,7 @@ const supabase = createClient(
 // Webhook endpoint for submitting jobs
 // ──────────────────────────────────────────────
 const WEBHOOK_URL =
-  "https://c74e-2c0f-eb68-617-c100-2c44-3c07-c02-bd5.ngrok-free.app/webhook-test/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
+  "https://0659-2c0f-eb68-617-c100-b1f1-bc74-7b8f-7c9e.ngrok-free.app/webhook/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
 
 // ──────────────────────────────────────────────
 // Timeout configuration
