@@ -13,11 +13,20 @@ import { toast } from "sonner";
 import { createClient } from "@supabase/supabase-js";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Sparkles,
   Save,
   Youtube,
   TreePine,
   ArrowRight,
+  Loader2,
 } from "lucide-react";
 
 // ──────────────────────────────────────────────
@@ -60,6 +69,10 @@ export default function Home() {
   const elapsedIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadingStartRef = useRef<number>(0);
 
+  // ── Email extraction tracking ───────────
+  const [isEmailDialogOpen, setIsEmailDialogOpen] = useState(false);
+  const [userEmail, setUserEmail] = useState("");
+
   // ── Cleanup helper ─────────────────────────
 
   const cleanupSubscription = useCallback(() => {
@@ -96,15 +109,20 @@ export default function Home() {
 
   // ── Handlers ───────────────────────────────
 
-  const handleGenerate = useCallback(async () => {
+  const handleGenerate = useCallback(() => {
     if (!url.trim()) {
       toast.error("Please paste a YouTube URL first.");
       return;
     }
 
+    setIsEmailDialogOpen(true);
+  }, [url]);
+
+  const submitJob = useCallback(async () => {
     // Clean up any previous subscription
     cleanupSubscription();
 
+    setIsEmailDialogOpen(false);
     setIsLoading(true);
     setHasGenerated(false);
     setLoadingMessage("Submitting your video for analysis…");
@@ -124,6 +142,7 @@ export default function Home() {
           {
             "Youtube Url": url.trim(),
             jobId,
+            email: userEmail.trim() || undefined,
             submittedAt: new Date().toISOString(),
             formMode: "test",
           },
@@ -139,7 +158,7 @@ export default function Home() {
 
       toast("Job submitted!", {
         description:
-          "Your video is being processed. This usually takes 5-6 minutes.",
+          "Your video is being processed. It usually takes a few minutes. You can safely close this page, we'll email you when it's ready.",
       });
 
       // ── Step 2: Start elapsed-time ticker ───
@@ -221,7 +240,7 @@ export default function Home() {
       setLoadingMessage("");
       cleanupSubscription();
     }
-  }, [url, cleanupSubscription]);
+  }, [url, userEmail, cleanupSubscription]);
 
   const handleUpdate = useCallback(
     (id: string, field: keyof Insight, value: string | number) => {
@@ -428,6 +447,48 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      {/* ─── Email Capture Dialog ─── */}
+      <Dialog open={isEmailDialogOpen} onOpenChange={setIsEmailDialogOpen}>
+        <DialogContent className="sm:max-w-[425px] rounded-2xl border-border/50">
+          <DialogHeader>
+            <DialogTitle>Receive your insights</DialogTitle>
+            <DialogDescription className="pt-2 leading-relaxed">
+              Extracting insights from long videos can take a few minutes. Enter your email below to be notified when it's ready.
+              <br /><br />
+              <strong>You can safely close this tab</strong> after starting the extraction.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <Input
+              id="email"
+              type="email"
+              placeholder="name@example.com"
+              value={userEmail}
+              onChange={(e) => setUserEmail(e.target.value)}
+              className="h-11 rounded-xl"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsEmailDialogOpen(false)}
+              className="rounded-xl h-10"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={submitJob}
+              disabled={!userEmail.trim() || !userEmail.includes("@")}
+              className="rounded-xl h-10 bg-primary hover:bg-primary/90"
+            >
+              Start Extraction
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
