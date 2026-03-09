@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,7 @@ const supabase = createClient(
 // Webhook endpoint for submitting jobs
 // ──────────────────────────────────────────────
 const WEBHOOK_URL =
-  "https://n8n.srv1273005.hstgr.cloud/webhook/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
+  "https://c74e-2c0f-eb68-617-c100-2c44-3c07-c02-bd5.ngrok-free.app/webhook-test/e8460e13-7b13-4c2b-bf40-dbf8a67880b6";
 
 // ──────────────────────────────────────────────
 // Timeout configuration
@@ -42,12 +43,16 @@ const REALTIME_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 // Main Page Component
 // ──────────────────────────────────────────────
 export default function Home() {
+  const router = useRouter();
   const [url, setUrl] = useState("");
   const [insights, setInsights] = useState<Insight[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
+
+  // Persist jobId across the generate → edit → save lifecycle
+  const jobIdRef = useRef<string>("");
 
   // Refs for cleanup
   const channelRef = useRef<RealtimeChannel | null>(null);
@@ -105,6 +110,7 @@ export default function Home() {
     setLoadingMessage("Submitting your video for analysis…");
 
     const jobId = crypto.randomUUID();
+    jobIdRef.current = jobId;
 
     try {
       // ── Step 1: Submit job to webhook ────────
@@ -241,36 +247,35 @@ export default function Home() {
       return;
     }
 
+    if (!jobIdRef.current) {
+      toast.error("No job ID found. Please generate insights first.");
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      const dbUrl = process.env.NEXT_PUBLIC_DB_SAVE_URL;
-
       // Strip client-side IDs before sending
       const payload = insights.map(({ id, ...rest }) => rest);
 
-      if (dbUrl && dbUrl !== "https://placeholder-db.example.com/save") {
-        const res = await fetch(dbUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ insights: payload }),
-        });
-        if (!res.ok) throw new Error("Save failed");
-      } else {
-        // Simulate save
-        await new Promise((r) => setTimeout(r, 1200));
-        console.log("Saved insights:", payload);
-      }
+      const { error } = await supabase
+        .from("extraction_jobs")
+        .update({ insights: payload })
+        .eq("job_id", jobIdRef.current);
 
-      toast.success("Insights saved to database!", {
-        description: `${insights.length} insights saved successfully.`,
+      if (error) throw error;
+
+      toast.success("Insights saved! Redirecting to curator…", {
+        description: `${insights.length} insights ready for curation.`,
       });
+
+      router.push(`/curate?jobId=${jobIdRef.current}`);
     } catch {
       toast.error("Failed to save. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
-  }, [insights]);
+  }, [insights, router]);
 
   // ── Render ─────────────────────────────────
 
@@ -415,7 +420,8 @@ export default function Home() {
               ) : (
                 <>
                   <Save className="h-4 w-4 mr-2" />
-                  Save to Database
+                  Save & Curate Journey
+                  <ArrowRight className="h-4 w-4 ml-2" />
                 </>
               )}
             </Button>
