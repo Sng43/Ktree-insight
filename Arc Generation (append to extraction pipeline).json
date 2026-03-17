@@ -1,0 +1,273 @@
+{
+  "name": "Arc Generation (append to extraction pipeline)",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// Step 1: Get the job_id from the trigger\nconst items = $input.all();\nconst jobId = items[0].json.job_id;\nconst email = items[0].json.email || '';\n\nif (!jobId) {\n  throw new Error('No job_id received from parent workflow');\n}\n\n// Step 2: Fetch insights from Supabase (extraction_jobs table)\nreturn [{ json: { jobId, email } }];"
+      },
+      "id": "9908d772-df3d-46e0-962e-7377f86bc4fa",
+      "name": "Get Job ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "extraction_jobs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "keyValue": "={{ $json.jobId }}"
+            }
+          ]
+        }
+      },
+      "id": "d2dc9cf7-4eb0-4ade-b5e1-b5dd3bd5b4ce",
+      "name": "Fetch Insights from Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        416
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "dquw19jxSP6yIKkf",
+          "name": "Supabase account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.arcPrompt }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1440,
+        32
+      ],
+      "id": "4aedbfa6-07d2-4f19-a2c8-e1577c925ac1",
+      "name": "Generate Arc Spines"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare the arc generation prompt from the fetched insights\nconst items = $input.all();\nconst row = items[0].json;\n\nconst jobId = $('Get Job ID').first().json.jobId;\nconst email = $('Get Job ID').first().json.email;\n\n// Get insights from the Supabase row\nconst insights = row.insights || [];\n\nif (!Array.isArray(insights) || insights.length === 0) {\n  throw new Error('No insights found for this job. Make sure extraction completed first.');\n}\n\n// Use 0-based indexing so the frontend can map directly back to the original array\nconst insightList = insights.map((ins, i) => {\n  const text = ins.insight || ins.hook || ins.content || JSON.stringify(ins);\n  return `[${i}]: ${text}`;\n}).join('\\n');\n\nconst arcPrompt = `Here are ${insights.length} extracted insights from a video transcript, numbered 0 to ${insights.length - 1}:\n\n${insightList}\n\nYour task is to generate 3-5 RADICALLY DIFFERENT learning arc spines as a JSON array. If the arcs look similar to each other, you have failed.\n\nCRITICAL DIVERSITY INSTRUCTIONS:\n1. Arc 1 should be for a BEGINNER looking for a high-level conceptual overview.\n2. Arc 2 should be for a PRACTITIONER looking for actionable workflows and implementation details.\n3. Arc 3 should be for a SYSTEM THINKER looking at structural flaws, trade-offs, and architecture.\n4. (Optional) Arc 4 should focus ONLY on the most surprising, contrarian, or counter-intuitive insights.\n5. TONE: The insights must be re-framed and humanized so they read naturally, like engaging text messages referencing quotes from the video.\n\nRules for assigning insights (insightIndices):\n1. Use the EXACT index number (0-${insights.length - 1}) provided in the list.\n2. DO NOT use all insights in every arc. An arc should only use the 40-70% of insights that actually fit its specific theme.\n3. Do NOT assign the same insight index to multiple days within the same arc.\n4. Simpler insights go in earlier days; complex ones in later days.\n\nEach arc spine must follow this exact JSON shape:\n[\n  {\n    \"name\": \"Arc Name\",\n    \"logic\": \"2-3 sentence description of the learning progression.\",\n    \"days\": [\n      { \n        \"day\": 1, \n        \"title\": \"Day Title\", \n        \"description\": \"Short description\",\n        \"insightIndices\": [0, 3, 5] \n      }\n    ]\n  }\n]\n\nRespond with ONLY the JSON array. No markdown, no explanation.`;\n\nreturn [{ json: { arcPrompt, jobId, email, insightCount: insights.length } }];"
+      },
+      "id": "bbfbda72-5880-447b-8dc9-51b86e2e5a52",
+      "name": "Prepare Arc Prompt1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1264,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the LLM response into the arcs JSON array\nconst items = $input.all();\nconst item = items[0].json;\nconst jobId = $('Prepare Arc Prompt1').first().json.jobId;\n\nlet arcs;\ntry {\n  // The LLM response text\n  const responseText = item.output || item.text || item.message?.content || JSON.stringify(item);\n  \n  // Clean up: remove markdown code fences if present\n  const cleaned = responseText.replace(/```json\\n?/g, '').replace(/```\\n?/g, '').trim();\n  \n  // Try parsing directly\n  const parsed = JSON.parse(cleaned);\n  \n  // Handle both { arcs: [...] } and direct [...] formats\n  arcs = Array.isArray(parsed) ? parsed : (parsed.arcs || parsed.spines || parsed.data || []);\n  \n  // Validate structure\n  arcs = arcs.filter(arc => \n    arc.name && arc.logic && Array.isArray(arc.days) && arc.days.length >= 4\n  );\n  \n  if (arcs.length === 0) {\n    throw new Error('No valid arcs found after validation');\n  }\n} catch (e) {\n  // Fallback: try to extract JSON array from the response\n  const responseText = item.output || item.text || item.message?.content || '';\n  const match = responseText.match(/\\[\\s*\\{[\\s\\S]*\\}\\s*\\]/);\n  if (match) {\n    arcs = JSON.parse(match[0]);\n  } else {\n    throw new Error(`Failed to parse arcs from LLM response: ${e.message}. Raw: ${responseText.substring(0, 500)}`);\n  }\n}\n\nreturn [{ json: { jobId, arcs } }];"
+      },
+      "id": "23ad7285-6301-4456-a260-e28012a2b277",
+      "name": "Parse Arc Response1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "extraction_jobs",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "job_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.jobId }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldName": "arcs",
+              "fieldValue": "={{ JSON.stringify($json.arcs) }}"
+            }
+          ]
+        }
+      },
+      "id": "8b7c8573-06e6-43e4-960c-3db1793e7124",
+      "name": "Update extraction_jobs with Arcs1",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1920,
+        416
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "dquw19jxSP6yIKkf",
+          "name": "Supabase account 2"
+        }
+      },
+      "notes": "Writes the parsed arcs array into the arcs JSONB column for this job."
+    },
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "job_id"
+            },
+            {
+              "name": "email"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -32,
+        144
+      ],
+      "id": "92e80768-6656-47de-8fb8-515d1bab01d8",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1520,
+        240
+      ],
+      "id": "8784d9d9-c7f1-4c62-b99c-529cf0089a8f",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "SZUmtMEy9bi4G5uZ",
+          "name": "OpenAi account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "When Executed by Another Workflow": [
+      {
+        "json": {
+          "job_id": "2337c5f0-ef5a-45f5-9afe-7069a2a0a3cb",
+          "email": "daemmyoff1cial@gmail.com"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Get Job ID": {
+      "main": [
+        [
+          {
+            "node": "Fetch Insights from Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Insights from Supabase": {
+      "main": [
+        [
+          {
+            "node": "Prepare Arc Prompt1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Arc Spines": {
+      "main": [
+        [
+          {
+            "node": "Parse Arc Response1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Arc Prompt1": {
+      "main": [
+        [
+          {
+            "node": "Generate Arc Spines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Arc Response1": {
+      "main": [
+        [
+          {
+            "node": "Update extraction_jobs with Arcs1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "Get Job ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Generate Arc Spines",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": false
+  },
+  "versionId": "901398b5-40d7-4f7f-94a5-b7aaa1c9d165",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "cb2def50c25cf16bd31fe345d079d342678db183b192e1a66bd8dd1150da5f9a"
+  },
+  "id": "W9GoX_xHzNgr251YyhEyq",
+  "tags": []
+}
